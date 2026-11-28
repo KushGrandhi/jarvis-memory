@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Clone-and-go for a Jarvis server, or a read-only replica. Standard library only; it builds
+its own virtualenv. Safe to run again (it keeps tokens, config and the vault it finds).
+
+Server:
+  ./setup-server --vault ~/vault [--host 100.x.y.z] [--port 8765] [--hub]
+Replica (a Mac's offline copy of a remote server):
+  ./setup-server --replica --vault ~/jarvis-replica --hub-url <git url> --server-url <url> \\
+                 --server-token-file <file with the server's machine token> [--port 8766]
+
+Then, for each device:  jarvis token add <device-name>   (and on that device: jarvis-edge ./install)
+"""
+import argparse
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+import urllib.request
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+def run(*cmd, **kw):
+    print("  $", " ".join(cmd))
+    return subprocess.run(cmd, check=True, **kw)
+
+
+def main():
+    if sys.version_info < (3, 10):
+        sys.exit("setup-server needs Python 3.10+")
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--vault", required=True, help="the notes folder (a git repo is made if it isn't one)")
+    ap.add_argument("--home", default=os.environ.get("JARVIS_HOME", "~/.jarvis"))
+    ap.add_argument("--host", default="127.0.0.1", help="listen address: 127.0.0.1, or this machine's tailnet IP")
+    ap.add_argument("--port", type=int, default=None)
+    ap.add_argument("--hub", action="store_true", help="also create the guarded vault hub (for clones and replicas)")
+    ap.add_argument("--replica", action="store_true")
+    ap.add_argument("--hub-url")
+    ap.add_argument("--server-url")
+    ap.add_argument("--server-token-file")
+    ap.add_argument("--no-service", action="store_true", help="don't install the launchd/systemd job")
+    a = ap.parse_args()
+    home, vault = os.path.expanduser(a.home), os.path.abspath(os.path.expanduser(a.vault))
+    port = a.port or (8766 if a.replica else 8765)
+    if a.replica and not (a.hub_url and a.server_url and a.server_token_file):
+        ap.error("--replica needs --hub-url, --server-url and --server-token-file")
+    env = dict(os.environ, JARVIS_HOME=home)
+    os.makedirs(home, exist_ok=True)
+
+    print("1. python environment")
+    py = os.path.join(home, "venv", "bin", "python")
+    if not os.path.exists(py):
+        run(sys.executable, "-m", "venv", os.path.join(home, "venv"))
+    run(py, "-m", "pip", "install", "-q", "-r", os.path.join(ROOT, "requirements-server.txt"))
+
+    print("2. config")
+    cfg_path = os.path.join(home, "config.json")
+    conf = json.load(open(cfg_path)) if os.path.exists(cfg_path) else {}
+    tok = os.path.join(home, "api-token")
+    if not os.path.exists(tok):
+        with open(tok, "w") as f:
+            f.write(secrets.token_urlsafe(32))
+        os.chmod(tok, 0o600)
+    conf.update(vault=vault, server={"url": f"http://{a.host}:{port}", "token_file": tok})
+    conf.setdefault("prompt_hints", True)
+    if a.replica:
+        conf["replica"] = {"hub": a.hub_url, "server": a.server_url.rstrip("/"),
+                           "token_file": os.path.abspath(os.path.expanduser(a.server_token_file))}
+    else:
+        conf.setdefault("miner", {"enabled": True})
+        conf.setdefault("llm", {"backend": "claude", "model": "haiku",
+                                "fallback": [{"backend": "ollama", "model": "qwen3:8b"}]})
+    with open(cfg_path + ".tmp", "w") as f:
+        json.dump(conf, f, indent=2)
+    os.replace(cfg_path + ".tmp", cfg_path)
+    jarvis = [py, os.path.join(ROOT, "bin", "jarvis")]
+
+    if not a.replica:
+        print("3. vault")
+        os.makedirs(vault, exist_ok=True)
+        if not os.path.isdir(os.path.join(vault, ".git")):
+            run(*jarvis, "init", env=env)
+        if a.hub:
+            print("4. vault hub (pushes are checked by the server's guard)")
+            run(*jarvis, "hub", "init", env=env)
+    if a.no_service:
+        print(f"done. Start it with: JARVIS_HOME={home} {' '.join(jarvis)} serve-http --host {a.host} --port {port}"
+              + (" --mode replica" if a.replica else ""))
+        return
+    print("5. service (starts at login, restarts if it dies)")
+    run(*jarvis, "service", "install", "--host", a.host, "--port", str(port),
+        "--mode", "replica" if a.replica else "server", env=env)
+
+    print("6. check")
+    token = open(tok).read().strip()
+    for _ in range(60):
+        try:
+            req = urllib.request.Request(f"http://{a.host}:{port}/v1/status", headers={"Authorization": f"Bearer {token}"})
+            st = json.loads(urllib.request.urlopen(req, timeout=3).read())
+            print(f"  up: mode {st['mode']}, api {st['api_versions']}, warnings {st['warnings'] or 'none'}")
+            break
+        except OSError:
+            time.sleep(1)
+    else:
+        print("  not answering yet; see", os.path.join(home, "logs", "server.log"),
+              "and `jarvis service status` (on macOS: Full Disk Access for the venv's python)")
+        return
+    if not a.replica:
+        print(f"\nNext, for each device:\n  {' '.join(jarvis)} token add <device-name>\n"
+              f"  then on the device: git clone https://github.com/KushGrandhi/jarvis-edge && cd jarvis-edge && "
+              f"./install http://{a.host}:{port} <token-file> <device-name>")
+
+
+if __name__ == "__main__":
+    main()

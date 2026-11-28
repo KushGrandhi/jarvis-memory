@@ -1,0 +1,7 @@
+# server-mode dependencies (the edge needs none). Pinned: mcp 1.9.4 needs pydantic < 2.12.
+fastapi==0.115.12
+uvicorn==0.34.2
+mcp==1.9.4
+pydantic==2.11.7
+sqlite-vec==0.1.9
+PyYAML==6.0.3

@@ -1,0 +1,141 @@
+{
+ "about": "Golden cases for the privacy filter. Both jarvis-server (capture.excluded_bytes) and every edge must give these exact answers. Paths are absolute; matching is case-insensitive, by folder.",
+ "exclude_cwds": [
+  "/srv/Work/Acme"
+ ],
+ "cases": [
+  {
+   "name": "cwd inside an excluded folder",
+   "cwd": "/srv/work/acme/core",
+   "lines": [
+    {
+     "type": "user",
+     "uuid": "u",
+     "sessionId": "s",
+     "message": {
+      "role": "user",
+      "content": "fix the build"
+     },
+     "cwd": "/srv/work/acme/core"
+    }
+   ],
+   "excluded": true
+  },
+  {
+   "name": "the excluded folder itself",
+   "cwd": "/srv/Work/Acme",
+   "lines": [
+    {
+     "type": "user",
+     "uuid": "u",
+     "sessionId": "s",
+     "message": {
+      "role": "user",
+      "content": "hi"
+     },
+     "cwd": "/srv/Work/Acme"
+    }
+   ],
+   "excluded": true
+  },
+  {
+   "name": "a sibling with the same prefix is not inside",
+   "cwd": "/srv/work/acme-tools",
+   "lines": [
+    {
+     "type": "user",
+     "uuid": "u",
+     "sessionId": "s",
+     "message": {
+      "role": "user",
+      "content": "hi"
+     },
+     "cwd": "/srv/work/acme-tools"
+    }
+   ],
+   "excluded": false
+  },
+  {
+   "name": "a tool touched a file inside, from outside",
+   "cwd": "/home/k/code/app",
+   "lines": [
+    {
+     "type": "user",
+     "uuid": "u",
+     "sessionId": "s",
+     "message": {
+      "role": "user",
+      "content": "copy the config"
+     },
+     "cwd": "/home/k/code/app"
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "content": [
+       {
+        "type": "tool_use",
+        "name": "Edit",
+        "input": {
+         "file_path": "/srv/work/acme/core/settings.py",
+         "old_string": "a",
+         "new_string": "b"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "excluded": true
+  },
+  {
+   "name": "mentioned only in prose",
+   "cwd": "/home/k/code/app",
+   "lines": [
+    {
+     "type": "user",
+     "uuid": "u",
+     "sessionId": "s",
+     "message": {
+      "role": "user",
+      "content": "remember /srv/work/acme is off limits"
+     },
+     "cwd": "/home/k/code/app"
+    }
+   ],
+   "excluded": false
+  },
+  {
+   "name": "codex apply_patch into the folder",
+   "cwd": "/home/k",
+   "lines": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "function_call",
+      "name": "apply_patch",
+      "arguments": "{\"input\": \"*** Begin Patch\\n*** Update File: /srv/work/acme/a.py\\n@@\\n-x\\n+y\\n*** End Patch\"}"
+     }
+    }
+   ],
+   "excluded": true
+  },
+  {
+   "name": "nothing excluded",
+   "cwd": "/home/k/notes",
+   "lines": [
+    {
+     "type": "user",
+     "uuid": "u",
+     "sessionId": "s",
+     "message": {
+      "role": "user",
+      "content": "write a poem"
+     },
+     "cwd": "/home/k/notes"
+    }
+   ],
+   "excluded": false
+  }
+ ]
+}

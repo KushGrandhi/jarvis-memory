@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.claude/
+.pytest_cache/
+# benchmark: private history and generated data (rebuild with eval/build_snapshot.py and run.py build-a)
+eval/snapshot/
+eval/work/
+eval/results/
+.venv/
+tools/viz/data/

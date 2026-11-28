@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Hook entry point: `jarvis-context session|prompt [--full-text]`, hook JSON on stdin.
+Works for Claude Code and Codex (same events, same stdout-as-context contract).
+
+Starts jarvisd if it isn't running (detached, so it outlives this hook). Fail-open:
+if jarvisd still can't answer, print a short notice for session start and nothing
+for a prompt, and exit 0. A memory hook must never block or break a prompt.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from jarvis import client  # noqa: E402  (stdlib only)
+
+
+def main():
+    op = sys.argv[1] if len(sys.argv) > 1 else "prompt"
+    if client.is_off():  # `jarvis off`: no memory in sessions, and jarvisd is not started
+        return
+    try:
+        hook = json.load(sys.stdin)
+    except ValueError:
+        hook = {}
+    args = dict(cwd=hook.get("cwd"), prompt=hook.get("prompt", ""), session_id=hook.get("session_id"),
+                full_text="--full-text" in sys.argv, hints="--hints" in sys.argv)
+    try:
+        sys.stdout.write(client.request(op, **args))
+        return
+    except OSError:
+        start_daemon()
+    if op == "session":  # worth a short wait: session context matters most
+        for _ in range(20):
+            time.sleep(0.15)
+            try:
+                sys.stdout.write(client.request(op, **args))
+                return
+            except OSError:
+                pass
+        print("⚠ Jarvis memory unavailable this session: jarvisd did not start (see ~/.jarvis/logs).")
+
+
+def start_daemon():
+    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    home = os.path.expanduser(os.environ.get("JARVIS_HOME", "~/.jarvis"))
+    os.makedirs(os.path.join(home, "logs"), exist_ok=True)
+    py = os.path.join(home, "venv", "bin", "python")
+    cmd = ["daemon"]
+    srv = client.server()
+    if srv:  # a server on this machine is started here; a remote one is never started by a hook
+        from urllib.parse import urlparse
+        u = urlparse(srv[0])
+        if u.hostname not in ("127.0.0.1", "localhost"):
+            return
+        cmd = ["serve-http", "--host", u.hostname, "--port", str(u.port or 80)]
+    with open(os.path.join(home, "logs", "jarvisd.log"), "a") as log:
+        subprocess.Popen([py if os.path.exists(py) else sys.executable, os.path.join(root, "bin", "jarvis"), *cmd],
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+
+
+if __name__ == "__main__":
+    main()
